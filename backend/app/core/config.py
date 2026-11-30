@@ -1,0 +1,45 @@
+import os
+from pathlib import Path
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / "backend" / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    openai_api_key: SecretStr = SecretStr("")
+    openai_chat_model: str = "gpt-4.1-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
+    data_dir: Path = PROJECT_ROOT / "data"
+    document_roots: list[Path] = Field(default_factory=list)
+    max_pdfs: int = Field(default=100, ge=1, le=10000)
+    max_pdf_bytes: int = Field(default=50 * 1024 * 1024, ge=1)
+    max_pages: int = Field(default=2000, ge=1)
+    max_scan_entries: int = Field(default=50000, ge=1)
+
+    @field_validator("data_dir", mode="before")
+    @classmethod
+    def resolve_data_dir(cls, value: str | Path) -> Path:
+        path = Path(value).expanduser()
+        resolved = (PROJECT_ROOT / path).resolve() if not path.is_absolute() else path.resolve()
+        if not resolved.is_relative_to(PROJECT_ROOT) or resolved == PROJECT_ROOT:
+            raise ValueError("DATA_DIR debe ser una subcarpeta del proyecto")
+        return resolved
+
+    @property
+    def openai_configured(self) -> bool:
+        return bool(self.openai_api_key.get_secret_value().strip())
+
+    def prepare_directories(self) -> None:
+        for directory in ("indexes", "tmp", "models", "cache/models", "cache/tokenizers"):
+            (self.data_dir / directory).mkdir(parents=True, exist_ok=True)
+        # Set before any model/tokenizer library is initialized.
+        os.environ["HF_HOME"] = str(self.data_dir / "cache" / "models")
+        os.environ["TIKTOKEN_CACHE_DIR"] = str(self.data_dir / "cache" / "tokenizers")

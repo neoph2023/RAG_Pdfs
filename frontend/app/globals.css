@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Avenir Next", "Segoe UI", Arial, sans-serif;
+}
+
+:root { color-scheme: light; }
+body { margin: 0; background: #f8f9fc; color: #202538; font-size: 16px; }
+button, input, textarea { font: inherit; }
+button:not(:disabled), summary { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 3px solid #8b5cf6; outline-offset: 4px; }
+::selection { background: #ede4ff; color: #49259e; }
+.chat-canvas {
+  background-image: radial-gradient(#dfe3ee 0.65px, transparent 0.65px);
+  background-size: 20px 20px;
+}
+.document-sheet { box-shadow: 0 12px 30px #2924590c; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
