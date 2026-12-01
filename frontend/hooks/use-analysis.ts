@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError, createAnalysis, createIndex, deleteAnalysis, getCurrentAnalysis, getDocuments,
   type Analysis, type DocumentList,
@@ -106,7 +106,7 @@ export function useAnalysis() {
     return mutate((signal) => createIndex(analysis.id, signal), (value) => setAnalysis(value));
   }
 
-  function refresh() { setError(null); setRevision((value) => value + 1); }
+  const refresh = useCallback(() => { setError(null); setRevision((value) => value + 1); }, []);
 
   return { analysis, documents, loading, pending, error, start, remove, index, refresh };
 }

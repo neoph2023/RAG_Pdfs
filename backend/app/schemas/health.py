@@ -9,4 +9,4 @@ class HealthResponse(BaseModel):
     version: str = "0.1.0"
     openai_configured: bool
     analysis_available: Literal[True] = True
-    chat_available: Literal[False] = False
+    chat_available: Literal[True] = True

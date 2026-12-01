@@ -43,7 +43,7 @@ export function SemanticSearch({ analysisId, onInvalidated }: {
   return (
     <section aria-labelledby="search-title" className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
       <h2 id="search-title" className="flex items-center gap-2 text-lg font-semibold"><Search size={20} className="text-[#7160d8]" />Buscar en los documentos</h2>
-      <p className="mt-2 text-sm leading-relaxed text-slate-500">Escribe un tema o una pregunta para encontrar fragmentos con su archivo y página. Todavía no se genera una respuesta de chat.</p>
+      <p className="mt-2 text-sm leading-relaxed text-slate-500">Escribe un tema o una pregunta para encontrar fragmentos con su archivo y página. Esta búsqueda muestra los extractos directamente, sin generar una respuesta.</p>
       <form onSubmit={(event) => { event.preventDefault(); void search(); }} className="mt-4 flex flex-col gap-3 sm:flex-row">
         <label htmlFor="semantic-query" className="sr-only">Tema o pregunta para buscar</label>
         <input id="semantic-query" value={query} onChange={(event) => setQuery(event.target.value)} maxLength={2000} disabled={loading} placeholder="Por ejemplo: ¿Cómo se crean agentes o aplicaciones?" className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm" />

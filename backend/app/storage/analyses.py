@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.core.errors import AppError
 from app.schemas.analyses import (
@@ -49,7 +49,32 @@ class AnalysisRepository:
                     text TEXT NOT NULL,
                     PRIMARY KEY (document_id, page_number)
                 );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    analysis_id TEXT PRIMARY KEY REFERENCES analyses(id) ON DELETE CASCADE,
+                    id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS chat_requests (
+                    analysis_id TEXT NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+                    conversation_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('pending', 'completed', 'failed')),
+                    result TEXT,
+                    PRIMARY KEY (analysis_id, id)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS one_pending_chat
+                    ON chat_requests(analysis_id) WHERE status = 'pending';
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id TEXT PRIMARY KEY,
+                    analysis_id TEXT NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
+                    data TEXT NOT NULL
+                );
             """)
+            for (analysis_id,) in db.execute("SELECT id FROM analyses").fetchall():
+                db.execute(
+                    "INSERT OR IGNORE INTO conversations VALUES (?, ?)", (analysis_id, str(uuid4()))
+                )
+            db.execute("UPDATE chat_requests SET status = 'failed' WHERE status = 'pending'")
         current = self.current()
         if current and current.status in ("queued", "extracting"):
             self.update(
@@ -86,6 +111,14 @@ class AnalysisRepository:
         with self.connection() as db:
             return self._require(db, analysis_id)
 
+    def require_current(
+        self, db: sqlite3.Connection, analysis_id: UUID, *, ready: bool = False
+    ) -> AnalysisResponse:
+        analysis = self._require(db, analysis_id)
+        if ready and analysis.status != "ready":
+            raise AppError(409, "index_not_ready", "Crea el índice antes de hacer preguntas.")
+        return analysis
+
     def is_current(self, analysis_id: UUID) -> bool:
         with self.connection() as db:
             return (
@@ -119,6 +152,7 @@ class AnalysisRepository:
             db.execute("INSERT OR IGNORE INTO invalidated SELECT id FROM analyses")
             db.execute("DELETE FROM analyses")
             self._put(db, analysis)
+            db.execute("INSERT INTO conversations VALUES (?, ?)", (str(analysis.id), str(uuid4())))
 
     def update(self, analysis_id: UUID, **changes) -> bool:
         with self.connection() as db:

@@ -4,7 +4,7 @@ Aplicación local con Next.js App Router, React, TypeScript y Tailwind en `front
 
 ## Estado actual
 
-**Tercer hito: índice vectorial y búsqueda de fragmentos implementados; validación con la cuenta real pendiente de resolver un error de cuota de OpenAI.**
+**Cuarto hito: chat RAG funcional con historial persistente y fuentes por página.**
 
 Implementado y comprobado:
 
@@ -21,16 +21,18 @@ Implementado y comprobado:
 - Restauración al recargar o reiniciar; los trabajos interrumpidos se marcan como fallidos para poder reintentarlos.
 - Fragmentación por página con `SentenceSplitter`, embeddings por lotes y `VectorStoreIndex` persistido por UUID.
 - Publicación atómica del índice, manifiesto con configuración y huellas, validación de integridad y limpieza de índices sustituidos.
-- Búsqueda de fragmentos con archivo, página física, etiqueta de página y extracto. No genera todavía respuestas de chat.
+- Búsqueda de fragmentos y chat RAG con archivo, página física, etiqueta y extracto de las fuentes utilizadas.
+- Historial por análisis en SQLite, preguntas de seguimiento, reintentos idempotentes y reinicio de conversación sin recrear el índice.
+- Rechazo de preguntas simultáneas y descarte de respuestas pendientes tras cambiar de carpeta o reiniciar la conversación.
 - Scripts de arranque, comprobaciones y pruebas iniciales.
 
 `prepared` significa texto extraído y guardado; `indexing`, fragmentación/embeddings/persistencia en curso; `ready`, índice completo y compatible. Se construye desde las páginas guardadas, sin volver a leer los originales. Las búsquedas reutilizan los embeddings de documentos y solo generan el embedding de la consulta.
 
-Se han comprobado indexación, búsqueda, persistencia y aislamiento con embeddings deterministas de prueba. La prueba real contra OpenAI ha confirmado que la clave es aceptada por `GET /v1/models` (HTTP 200), pero los embeddings devuelven HTTP 429, `credit_balance_exhausted`, tipo `insufficient_quota`. La validación real del índice permanece pendiente; no se presenta como superada. El chat corresponde al siguiente hito.
+El 1 de diciembre de 2026 se ha restaurado el índice real de `pdfs_2`: 3 PDFs legibles, 60 páginas con texto y 60 fragmentos. La indexación y la búsqueda reales ya funcionan; el error de cuota observado el 30 de noviembre no se ha repetido. Se ha comprobado el chat desde el navegador con OpenAI: pregunta sobre Codex con fuentes, seguimiento sobre su uso desde el terminal, negativa ante una pregunta sin evidencia y recuperación de los seis mensajes al recargar.
 
 La carpeta de ejemplo proporcionada por el usuario permitió verificar 6 PDFs en subcarpetas: 5 legibles, 62 páginas con texto y 1 PDF sin texto extraíble, señalado como candidato a OCR. Con la recursividad desactivada, el recuento de esa carpeta es 0.
 
-Las 48 pruebas actuales cubren archivos mixtos, recursividad, PDFs protegidos/dañados/vacíos, límites, persistencia, sustitución durante lectura/indexación/búsqueda, rechazo de resultados obsoletos, integridad del índice, recuperación tras reinicio, errores del proveedor, reintentos transitorios y conservación de originales. Se comprobaron contratos, tipado, lint y compilación. Las pruebas automatizadas no llaman a OpenAI.
+Las 59 pruebas actuales cubren archivos mixtos, recursividad, PDFs protegidos/dañados/vacíos, límites, persistencia, sustitución durante lectura/indexación/búsqueda/generación, integridad del índice, errores del proveedor, idempotencia, paginación del historial, presupuestos de tokens y reinicio de conversación. Las pruebas automatizadas usan modelos simulados y no llaman a OpenAI. La comprobación real del navegador se registra por separado.
 
 ## Revisar documentos
 
@@ -57,6 +59,30 @@ Endpoints: `POST /api/v1/analyses/{id}/index` (202) y `POST /api/v1/analyses/{id
 Configuración inicial: 800 tokens por fragmento, 120 de solapamiento, lotes de 16, máximo 10000 fragmentos, modelo `text-embedding-3-small` y 1536 dimensiones. Se puede ajustar mediante las variables de `backend/.env.example`. Cambiar modelo, dimensiones, parámetros de fragmentación o versión de LlamaIndex invalida la compatibilidad y requiere recrear el índice. El tokenizador se guarda en `data/cache/tokenizers/`; no se descargan pesos de un LLM local.
 
 Los fallos de indexación conservan el texto leído y permiten reintentar. Los errores transitorios se reintentan como máximo dos veces, con espera progresiva; las credenciales incorrectas y el saldo agotado no se reintentan automáticamente. Una interrupción vuelve a `prepared`, sin servir un índice parcial.
+
+## Conversar con los PDFs
+
+1. Con el índice preparado, escribir en **Pregunta sobre tus documentos** y pulsar **Enviar pregunta** o Enter. Mayús + Enter añade una línea.
+2. Formular preguntas de seguimiento. El backend reformula la consulta utilizando el historial reciente y recupera hasta cinco fragmentos del índice activo.
+3. Desplegar las **Fuentes de esta respuesta** para ver el extracto, el archivo, la página física y su etiqueta. Se muestran únicamente identificadores recuperados y citados por el modelo; se rechazan identificadores inventados. La vinculación es estructural: conviene contrastar la afirmación con el extracto.
+4. **Nueva conversación** elimina el historial del análisis activo y cambia el UUID de conversación, conservando el índice. Las respuestas antiguas en curso se descartan; una llamada de red ya iniciada puede terminar antes de permitir otra pregunta.
+5. Al revisar otra carpeta se borran el historial, los documentos extraídos y el índice anteriores. Recargar restaura solo la conversación del análisis activo.
+
+El historial completo se guarda localmente. Para cada pregunta se envían como máximo los últimos 20 turnos completos dentro de 3000 tokens, 6000 tokens de fragmentos, la pregunta (máximo 2000 caracteres y 1000 tokens), los metadatos de fuente y las instrucciones. Se solicitan hasta 1200 tokens de respuesta. Los límites son configurables en `backend/.env.example`; los presupuestos excluyen las instrucciones fijas y la sobrecarga del protocolo. El contador emplea el tokenizador de LlamaIndex y es una aproximación para el modelo de chat. No hay streaming en este hito.
+
+La aplicación usa `OpenAI.chat` de LlamaIndex y el recuperador del `VectorStoreIndex` existente. La secuencia reformular → recuperar → responder se orquesta explícitamente para controlar la persistencia, los UUID y la validación de fuentes, siguiendo el patrón de `condense_plus_context`. La respuesta estructurada se valida con Pydantic. Si el proveedor indica que no hay evidencia, se devuelve una negativa fija, sin fuentes ni respuesta basada en conocimiento general.
+
+Contratos de chat bajo `/api/v1`:
+
+| Método y ruta | Contrato |
+| --- | --- |
+| `GET /analyses/{id}/messages` | Devuelve `analysis_id`, `conversation_id`, mensajes, total, offset y límite. `offset` cuenta desde el más reciente; cada página está en orden cronológico. Límite máximo 100. |
+| `POST /analyses/{id}/messages` | Recibe `message`, `client_message_id` y `conversation_id` (UUID). Devuelve ambos mensajes y sus fuentes solo cuando el turno termina y sigue vigente. |
+| `DELETE /analyses/{id}/messages` | Recibe `conversation_id`; vacía el historial y devuelve el nuevo UUID de conversación. |
+
+Reintentar una pregunta con el mismo `client_message_id`, texto y conversación recupera el resultado guardado sin volver a llamar al modelo. Reutilizar el identificador con otro texto, enviar durante otra respuesta o usar una conversación sustituida recibe 409. Los turnos fallidos no se guardan parcialmente y pueden reintentarse con el mismo UUID. Al reiniciar el backend, las solicitudes interrumpidas quedan disponibles para reintento.
+
+El chat y las búsquedas requieren acceso tanto al modelo de embeddings como al modelo de generación configurados. Los errores se presentan sin exponer claves ni mensajes internos del proveedor. El frontend aborta solicitudes y descarta resultados obsoletos al cambiar de análisis; la comprobación definitiva ocurre también en la transacción del backend.
 
 ### Diagnóstico de OpenAI
 
@@ -110,7 +136,7 @@ El comando raíz arranca ambos procesos y `Ctrl+C` detiene los dos. También se 
 
 ## Configuración
 
-No se necesita ninguna clave para revisar PDFs localmente o ejecutar las pruebas automatizadas. La indexación y las consultas de búsqueda reales requieren acceso a la API de OpenAI.
+No se necesita ninguna clave para revisar PDFs localmente o ejecutar las pruebas automatizadas. La indexación, las búsquedas y el chat reales requieren acceso a la API de OpenAI.
 
 Cuando se vaya a habilitar RAG, copiar `backend/.env.example` a `backend/.env` y configurar `OPENAI_API_KEY` **solo en el backend**. `frontend/.env.local.example` contiene únicamente la URL interna de FastAPI y una opción de telemetría; la configuración predeterminada funciona sin copiarlo.
 
@@ -118,7 +144,7 @@ El explorador muestra carpetas del Mac donde corre FastAPI, sin subir archivos n
 
 Las rutas se resuelven desde la raíz del proyecto. Los índices, temporales, futuros modelos y cachés se alojan en `data/`. La caché de pip se configura en `.venv/pip.conf`, y la de npm en `.npmrc`. `HF_HOME` y `TIKTOKEN_CACHE_DIR` se fijan dentro del proyecto antes de inicializar bibliotecas de modelos o tokenizadores. Los documentos originales permanecerán en la carpeta que se seleccione en el futuro.
 
-`.gitignore` excluye entornos, dependencias, secretos, PDFs, datos derivados, modelos y cachés. Los ejemplos `.env.example` y `.env.local.example` sí se pueden versionar. Actualmente el proyecto no tiene un repositorio Git inicializado.
+`.gitignore` excluye entornos, dependencias, secretos, PDFs, datos derivados, modelos y cachés. Los ejemplos `.env.example` y `.env.local.example` sí se pueden versionar. El repositorio debe contener solo código, documentación y contratos, sin datos derivados ni credenciales.
 
 ## Verificación
 
@@ -159,5 +185,8 @@ Revisar los cambios antes de instalar. Las actualizaciones npm se realizarán de
 - [Next.js: instalación y App Router](https://nextjs.org/docs/app/getting-started/installation).
 - [Next.js: reenvío mediante rewrites](https://nextjs.org/docs/app/api-reference/config/next-config-js/rewrites).
 - [Tailwind: integración con PostCSS](https://tailwindcss.com/docs/installation/using-postcss).
+- [LlamaIndex: chat con OpenAI](https://developers.llamaindex.ai/python/examples/llm/openai/).
+- [LlamaIndex: patrón condense plus context](https://developers.llamaindex.ai/python/examples/chat_engine/chat_engine_condense_plus_context/).
+- [OpenAI: respuestas estructuradas](https://developers.openai.com/api/docs/guides/structured-outputs).
 - [FastAPI: ciclo de vida de la aplicación](https://fastapi.tiangolo.com/advanced/events/).
 

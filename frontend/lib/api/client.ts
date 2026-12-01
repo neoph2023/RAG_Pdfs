@@ -7,6 +7,10 @@ export type Analysis = components["schemas"]["AnalysisResponse"];
 export type DocumentList = components["schemas"]["DocumentListResponse"];
 export type ReviewDocument = components["schemas"]["DocumentResponse"];
 export type SearchResult = components["schemas"]["SearchResponse"];
+export type ChatMessage = components["schemas"]["ChatMessageResponse"];
+export type MessageList = components["schemas"]["MessageListResponse"];
+export type ChatResult = components["schemas"]["ChatResponse"];
+export type ChatInput = components["schemas"]["ChatRequest"];
 type ErrorEnvelope = components["schemas"]["ErrorResponse"];
 type CurrentAnalysis = components["schemas"]["CurrentAnalysisResponse"];
 
@@ -24,6 +28,24 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       body?.error?.message ?? "No se pudo completar la solicitud.");
   }
   return response.json() as Promise<T>;
+}
+
+export function getMessages(id: string, offset = 0, signal?: AbortSignal): Promise<MessageList> {
+  return request<MessageList>(`/analyses/${id}/messages?${new URLSearchParams({ offset: String(offset), limit: "100" })}`, { signal });
+}
+
+export function sendMessage(id: string, body: ChatInput, signal?: AbortSignal): Promise<ChatResult> {
+  return request<ChatResult>(`/analyses/${id}/messages`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body), signal,
+  });
+}
+
+export function resetConversation(id: string, conversationId: string, signal?: AbortSignal): Promise<MessageList> {
+  return request<MessageList>(`/analyses/${id}/messages`, {
+    method: "DELETE", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ conversation_id: conversationId }), signal,
+  });
 }
 
 export async function getHealth(signal?: AbortSignal): Promise<Health> {

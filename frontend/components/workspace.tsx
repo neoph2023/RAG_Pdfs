@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 import {
-  BookOpen, Check, ChevronRight, CircleHelp, FileCheck2, FileText, Folder,
-  FolderOpen, Info, Layers3, LoaderCircle, LockKeyhole, MessageSquare,
-  Plus, RefreshCw, Search, Send, ShieldCheck, Sparkles, X,
+  BookOpen, Check, ChevronRight, CircleHelp, Folder,
+  FolderOpen, Info, Layers3, LoaderCircle, MessageSquare,
+  RefreshCw, ShieldCheck, Sparkles, X,
 } from "lucide-react";
 import { getHealth, type Health } from "@/lib/api/client";
 import { FolderBrowser } from "@/components/folder-browser";
 import { DocumentReview } from "@/components/document-review";
+import { ChatPanel } from "@/components/chat-panel";
 import { SemanticSearch } from "@/components/semantic-search";
 import { useAnalysis } from "@/hooks/use-analysis";
 import { useFolderPreview } from "@/hooks/use-folder-preview";
@@ -101,35 +102,22 @@ export function Workspace() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex min-h-21 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4 lg:px-9">
           <div className="flex items-center gap-2 text-sm"><span className="text-slate-400">Espacio de trabajo</span><ChevronRight size={14} className="text-slate-300" /><span className="font-medium text-slate-700">Conversación</span></div>
-          <div className="flex items-center gap-4"><span className="rounded-full border border-[#e7e1f6] bg-[#f7f4ff] px-3 py-1.5 text-xs font-medium text-[#7863b0]">Revisión de documentos</span><span role="status" className="flex items-center gap-2 text-xs text-slate-500">{connection === "checking" ? <LoaderCircle size={13} className="animate-spin" /> : <span className={`size-1.5 rounded-full ${connection === "connected" ? "bg-emerald-500" : "bg-amber-500"}`} />}{connectionText}</span></div>
+          <div className="flex items-center gap-4"><span className="rounded-full border border-[#e7e1f6] bg-[#f7f4ff] px-3 py-1.5 text-xs font-medium text-[#7863b0]">Chat sobre tus PDFs</span><span role="status" className="flex items-center gap-2 text-xs text-slate-500">{connection === "checking" ? <LoaderCircle size={13} className="animate-spin" /> : <span className={`size-1.5 rounded-full ${connection === "connected" ? "bg-emerald-500" : "bg-amber-500"}`} />}{connectionText}</span></div>
         </header>
 
         <main id="conversation" className="flex flex-1 flex-col px-5 pt-8 pb-5 sm:px-8 lg:px-10">
           <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col">
             <div className="flex items-start justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight sm:text-[1.8rem]">Conversa con tus documentos</h1><p className="mt-2 text-sm leading-relaxed text-slate-500">Encuentra respuestas. Conecta ideas. Ve directo a la fuente.</p></div><div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500 sm:flex"><Layers3 size={14} />{review.analysis ? "Revisión guardada" : "Sin análisis activo"}</div></div>
 
-            <div id="preview-note" className="mt-6 flex items-start gap-2.5 rounded-xl border border-[#e7e3f3] bg-[#f3f0fb] px-4 py-3 text-sm leading-relaxed text-[#70618e]"><Info size={17} className="mt-0.5 shrink-0" /><p>La revisión de PDFs es local. Al crear el índice se envía el texto a OpenAI; al buscar, se envía la consulta. Ya puedes comprobar los fragmentos y sus fuentes. El chat se activará en el siguiente paso.</p></div>
+            <div id="preview-note" className="mt-6 flex items-start gap-2.5 rounded-xl border border-[#e7e3f3] bg-[#f3f0fb] px-4 py-3 text-sm leading-relaxed text-[#70618e]"><Info size={17} className="mt-0.5 shrink-0" /><p>La revisión de PDFs es local. Para responder, se envían a OpenAI tu pregunta, el historial reciente y los fragmentos relevantes. Cada respuesta incluye sus fuentes; puedes empezar otra conversación sin recrear el índice.</p></div>
             {review.error && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><p>{review.error}</p><button onClick={review.refresh} className="flex items-center gap-2 font-semibold"><RefreshCw size={14} />Actualizar estado</button></div>}
             {review.analysis && <DocumentReview analysis={review.analysis} documents={review.documents} disabled={blocked} onRemove={() => void removeReview()} onIndex={() => void review.index()} openaiConfigured={health?.openai_configured ?? false} />}
-            {review.analysis?.status === "ready" && <SemanticSearch key={review.analysis.id} analysisId={review.analysis.id} onInvalidated={review.refresh} />}
+
 
             {connection === "disconnected" && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><p>No hemos podido conectar con el servicio local.</p><button onClick={() => { setConnection("checking"); setRetry((value) => value + 1); }} className="flex items-center gap-2 font-semibold"><RefreshCw size={14} />Reintentar conexión</button></div>}
 
-            <section aria-label="Conversación sobre los PDFs" className="mt-6 flex min-h-120 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_3px_12px_#25284103] lg:min-h-135">
-              <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4"><div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><MessageSquare size={17} className="text-[#8c80ba]" />Tu conversación</div><button disabled className="flex items-center gap-1.5 text-sm text-slate-400"><Plus size={16} />Nueva conversación</button></div>
-
-              <div className="chat-canvas grid flex-1 place-items-center px-5 py-10 sm:py-14">
-                <div className="max-w-lg text-center">
-                  <div className="relative mx-auto mb-8 h-27 w-29" aria-hidden="true"><div className="absolute top-1 left-6 h-24 w-18 rotate-12 rounded-xl border border-[#e3ddf2] bg-[#f0ebfa]" /><div className="document-sheet absolute top-0 left-2 grid h-24 w-19 -rotate-6 place-items-center rounded-xl border border-[#e7e2f4] bg-white"><FileText size={40} strokeWidth={1.25} className="text-[#a093ca]" /></div><span className="absolute right-0 bottom-0 grid size-10 place-items-center rounded-2xl border-4 border-white bg-[#7160d8] text-white"><Sparkles size={20} /></span></div>
-                  <span className="text-xs font-semibold tracking-[0.14em] text-[#9788bc] uppercase">Menos buscar. Más comprender.</span>
-                  <h2 className="mt-3 text-[1.8rem] leading-tight font-semibold tracking-tight text-[#303249] sm:text-[2rem]">Las respuestas están<br />en tus documentos.</h2>
-                  <p className="mx-auto mt-4 max-w-sm text-base leading-7 text-slate-500">Reúne tus PDFs en una carpeta y conviértelos en una conversación. Cada respuesta, con su fuente.</p>
-                  <div className="mt-7 flex flex-wrap justify-center gap-2"><span className="flex items-center gap-1.5 rounded-full border border-[#e5e1ef] bg-white px-3 py-1.5 text-xs text-slate-500"><Search size={13} />Preguntas en lenguaje natural</span><span className="flex items-center gap-1.5 rounded-full border border-[#e5e1ef] bg-white px-3 py-1.5 text-xs text-slate-500"><FileCheck2 size={13} />Fuentes por página</span></div>
-                </div>
-              </div>
-
-              <div className="border-t border-slate-100 bg-white px-5 pt-4 pb-3 sm:px-6"><label htmlFor="question" className="sr-only">Pregunta sobre tus documentos</label><div className="flex items-end gap-3 rounded-xl border border-slate-200 bg-[#fafbfe] p-3"><textarea id="question" disabled rows={1} placeholder="El chat estará disponible en el siguiente paso…" className="min-h-8 flex-1 resize-none bg-transparent pt-1 text-sm placeholder:text-slate-400 disabled:opacity-100" /><button disabled aria-label="Enviar pregunta" className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#e9e5f6] text-[#b4a9cf]"><Send size={16} /></button></div><p className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-slate-400"><LockKeyhole size={12} />Solo los PDFs de la carpeta activa se usarán en esta conversación.</p></div>
-            </section>
+            <ChatPanel key={review.analysis?.id ?? "empty"} analysis={review.analysis} openaiConfigured={health?.openai_configured ?? false} disabled={blocked || connection !== "connected"} onInvalidated={review.refresh} />
+            {review.analysis?.status === "ready" && <details className="mt-5 text-sm text-slate-500"><summary className="cursor-pointer font-medium">Explorar fragmentos sin generar una respuesta</summary><SemanticSearch key={review.analysis.id} analysisId={review.analysis.id} onInvalidated={review.refresh} /></details>}
 
             <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400"><p>Hecho para explorar lo que ya sabes.</p><p className="flex items-center gap-1.5">{health?.openai_configured ? <><Check size={12} />OpenAI configurado</> : "OpenAI pendiente de configurar"}<span className="mx-1 text-slate-300">·</span>Solo archivos PDF</p></footer>
           </div>

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(default=1536, ge=8, le=3072)
     embedding_batch_size: int = Field(default=16, ge=1, le=128)
     openai_timeout: float = Field(default=30, ge=1, le=120)
+    chat_history_tokens: int = Field(default=3000, ge=64, le=12000)
+    chat_context_tokens: int = Field(default=6000, ge=128, le=20000)
+    chat_question_tokens: int = Field(default=1000, ge=32, le=2000)
+    chat_max_tokens: int = Field(default=1200, ge=128, le=4000)
+    chat_top_k: int = Field(default=5, ge=1, le=10)
 
     @model_validator(mode="after")
     def validate_chunking(self):

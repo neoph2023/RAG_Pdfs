@@ -1,7 +1,7 @@
 # Plan de ejecución — RAG sobre PDFs
 
-Fecha: 30 de noviembre de 2026.  
-Estado: tercer hito implementado; validación real de embeddings pendiente por error de cuota de OpenAI.  
+Fecha inicial: 30 de noviembre de 2026. Actualizado: 1 de diciembre de 2026.
+Estado: cuarto hito implementado y comprobado con OpenAI; chat pendiente de revisión del usuario.
 Proyecto: `/Users/antoniopenagarcia/Proyectos/Ejercicios_Coding_Asistant/RAG_Pdfs`.
 
 Este documento se redactó inicialmente sin modificar la aplicación. El usuario ha autorizado posteriormente su implementación por pasos, con comprobaciones antes de avanzar y revisión de la aplicación en ejecución.
@@ -16,9 +16,11 @@ Este documento se redactó inicialmente sin modificar la aplicación. El usuario
 - Corrección del contador: recuento previo coherente con la opción de subcarpetas. La carpeta `Ejemplos_PDFS` contiene 0 PDFs directos y 6 al incluir sus dos subcarpetas.
 - Verificación del segundo hito: 32 pruebas del backend; contratos, tipos, lint y compilación. En la carpeta real se han encontrado 5 PDFs legibles con 62 páginas de texto y 1 PDF sin texto extraíble. La revisión se conserva al recargar.
 - Tercer hito: fragmentación por página, embeddings explícitos por lotes, índice vectorial persistido por análisis, publicación atómica, manifiesto e integridad, y búsqueda de fuentes con archivo/página.
-- Comprobación actual: 48 pruebas del backend, tipos, contratos, lint y compilación. Las pruebas de indexación usan embeddings deterministas; no se confunden con validación del proveedor real.
-- Diagnóstico real: la clave de `backend/.env` es aceptada por OpenAI al listar modelos (HTTP 200), pero la prueba de embeddings devuelve `credit_balance_exhausted` / `insufficient_quota`. Queda pendiente resolver la cuota del proyecto/organización y completar la prueba real del índice.
-- Pendiente: chat con generación, memoria y citas. `prepared` significa texto extraído; `ready` se reserva para un índice completo y compatible.
+- Comprobación actual: 59 pruebas del backend, tipos, contratos, lint y compilación. Los modelos de las pruebas automatizadas son deterministas.
+- Validación real del tercer hito completada: índice de `pdfs_2` restaurado con 3 PDFs, 60 páginas con texto y 60 fragmentos. Embeddings y búsqueda responden correctamente; el error de cuota del 30 de noviembre ha quedado resuelto en la comprobación del 1 de diciembre.
+- Cuarto hito: chat con `OpenAI.chat` de LlamaIndex, reformulación de seguimientos, contexto e historial acotados, fuentes validadas, idempotencia, exclusión de solicitudes simultáneas, persistencia y nueva conversación sin recrear el índice.
+- Prueba real en el navegador: respuesta sobre Codex con fuentes, seguimiento, negativa sin evidencia y restauración de seis mensajes tras recarga. El índice previo se ha conservado.
+- Pendiente de revisión del usuario: chat en ejecución. La validación final de rendimiento/memoria y el cierre del proyecto se abordarán en el siguiente paso, después de esta revisión. `prepared` significa texto extraído; `ready` indica un índice completo y compatible.
 
 ## 1. Objetivo y situación inicial
 
@@ -197,7 +199,7 @@ Se definirán límites configurables de número de PDFs, bytes por archivo, pág
 
 1. Aceptar preguntas únicamente si el análisis indicado está activo y listo.
 2. Recuperar el historial de ese análisis desde el backend, con un presupuesto de tokens. El navegador no decidirá qué conversaciones anteriores se envían al modelo.
-3. Reformular preguntas de seguimiento, recuperar fragmentos relevantes y generar una respuesta apoyada en ellos. Se propone el modo `condense_plus_context`, verificando sus APIs de memoria y fuentes en la versión instalada. [Ejemplo oficial de este modo](https://developers.llamaindex.ai/python/examples/chat_engine/chat_engine_condense_plus_context/).
+3. Reformular preguntas de seguimiento, recuperar fragmentos relevantes y generar una respuesta apoyada en ellos. Implementado mediante orquestación explícita de `OpenAI.chat` y del recuperador de LlamaIndex, siguiendo el patrón `condense_plus_context`. Esto permite validar fuentes y guardar atómicamente cada turno con comprobación de UUID, sin mantener memoria global dentro del motor. [Ejemplo oficial de este modo](https://developers.llamaindex.ai/python/examples/chat_engine/chat_engine_condense_plus_context/).
 4. Evaluar inicialmente `top_k = 5` y ajustar con preguntas de referencia. No interpretar el score de similitud como una probabilidad de que la respuesta sea correcta.
 5. Pedir respuestas en español, con referencias y reconocimiento explícito de evidencia insuficiente. Tratar el texto de los PDFs como datos, no como instrucciones que puedan cambiar las reglas del chatbot.
 6. Construir las fuentes desde los nodos realmente recuperados. Validar los identificadores citados para que el modelo no invente archivos o páginas; distinguir los fragmentos recuperados de las afirmaciones que sustentan.
@@ -247,6 +249,7 @@ Prefijo propuesto: `/api/v1`.
 | `POST /analyses/{analysis_id}/index` | Crea el índice desde las páginas almacenadas; 202, con progreso de fragmentación y embeddings |
 | `POST /analyses/{analysis_id}/search` | Recupera fragmentos con fuente y página, sin generar una respuesta de chat |
 | `POST /analyses/{analysis_id}/messages` | Pregunta y respuesta con fuentes; `200` al completar |
+| `DELETE /analyses/{analysis_id}/messages` | Reinicia el historial y su UUID de conversación conservando el índice |
 | `DELETE /analyses/{analysis_id}` | Invalida y vacía el análisis activo; `202` mientras finaliza la limpieza |
 
 Contratos principales previstos:
@@ -254,8 +257,8 @@ Contratos principales previstos:
 - `CreateAnalysisRequest`: `directory_path: str`, `recursive: bool = true`.
 - `AnalysisResponse`: UUID, estado, fase, ruta normalizada visible al usuario, fechas UTC, contadores de PDFs/páginas/fragmentos, avisos y error opcional. Los contadores admitirán totales aún desconocidos durante el descubrimiento.
 - `AnalysisStatus` actual: `queued`, `extracting`, `prepared`, `indexing`, `ready`, `failed`, `cancelled`. `prepared` significa extracción local terminada; `ready` indica un índice completo y compatible. La indexación distingue fragmentación, embeddings y persistencia. Los análisis sustituidos quedan invalidados internamente.
-- `ChatRequest`: `message: str` y `client_message_id: UUID`. Validar texto no vacío y longitud; utilizar el identificador para evitar duplicar mensajes ante reintentos.
-- `ChatResponse`: `analysis_id`, identificadores de mensajes, texto de respuesta y `sources: list[Source]`.
+- `ChatRequest`: `message: str`, `client_message_id: UUID` y `conversation_id: UUID`. Validar texto no vacío y longitud; utilizar el identificador para evitar duplicar mensajes ante reintentos.
+- `ChatResponse`: `analysis_id`, `conversation_id`, `client_message_id`, `user_message` y `assistant_message`; cada mensaje incluye UUID, rol, contenido, fuentes y fecha UTC.
 - `Source`: identificador, `document_id`, nombre, ruta relativa, número físico de página, etiqueta opcional, extracto y similitud opcional. No devolver rutas absolutas como enlaces web.
 - `ErrorResponse`: `error.code`, `error.message`, `error.details` seguros y `request_id`. Unificar también errores de validación y excepciones HTTP; no filtrar trazas o secretos.
 
@@ -381,35 +384,35 @@ Las fases son secuenciales. Comenzarán después de que el usuario revise este d
 - [x] Integrar el gestor de trabajos, contadores y cancelación cooperativa de la lectura local.
 - [x] Publicar atómicamente el índice completo cuando se implemente la indexación.
 - [x] Recuperar índices completos tras reinicio y tratar trabajos interrumpidos.
-- [ ] Completar la prueba real de indexación y búsqueda con OpenAI cuando se resuelva el error de cuota.
+- [x] Completar la prueba real de indexación y búsqueda con OpenAI (1 de diciembre de 2026).
 
 **Salida:** una carpeta mixta produce un índice exclusivamente de PDFs válidos, con progreso visible y errores explicables.
 
 ### Fase 4 — Chat y reinicio de contexto
 
-- [ ] Integrar recuperación y generación con historial acotado por análisis.
-- [ ] Añadir fuentes verificables, idempotencia y control de preguntas simultáneas.
-- [ ] Implementar sustitución del análisis, invalidación inmediata y limpieza diferida segura.
-- [ ] Cubrir respuestas tardías, cambio durante indexación y cambio durante generación.
+- [x] Integrar recuperación y generación con historial acotado por análisis.
+- [x] Añadir fuentes verificables, idempotencia y control de preguntas simultáneas.
+- [x] Implementar sustitución del análisis, invalidación inmediata y limpieza diferida segura.
+- [x] Cubrir respuestas tardías, cambio durante indexación y cambio durante generación.
 
 **Salida:** conversación sobre el conjunto activo y prueba de aislamiento A → B superada.
 
 ### Fase 5 — Frontend Next.js
 
-- [ ] Configurar App Router, TypeScript, React, Tailwind y reenvío de API.
-- [ ] Construir formulario, progreso, lista de avisos, mensajes y fuentes.
-- [ ] Conectar el cliente tipado y la recuperación del análisis activo.
-- [ ] Implementar polling acotado, abortado de solicitudes y descarte de respuestas obsoletas.
-- [ ] Añadir accesibilidad, estados vacíos y mensajes de errores útiles.
+- [x] Configurar App Router, TypeScript, React, Tailwind y reenvío de API.
+- [x] Construir formulario, progreso, lista de avisos, mensajes y fuentes.
+- [x] Conectar el cliente tipado y la recuperación del análisis activo.
+- [x] Implementar polling acotado, abortado de solicitudes y descarte de respuestas obsoletas.
+- [x] Añadir accesibilidad, estados vacíos y mensajes de errores útiles.
 
 **Salida:** recorrido completo realizable desde el navegador sin usar Swagger o comandos manuales para conversar.
 
 ### Fase 6 — Validación funcional y de calidad
 
 - [ ] Ejecutar las pruebas críticas descritas en la sección siguiente.
-- [ ] Verificar sincronización OpenAPI/TypeScript, tipado, lint y build del frontend.
+- [x] Verificar sincronización OpenAPI/TypeScript, tipado, lint y build del frontend.
 - [ ] Comprobar latencia y memoria con una carpeta representativa, ajustando límites y lotes si hace falta.
-- [ ] Realizar una prueba real acotada con OpenAI cuando la clave esté configurada; registrar claramente si queda pendiente.
+- [x] Realizar una prueba real acotada con OpenAI: pregunta, seguimiento, evidencia insuficiente y recarga.
 - [ ] Revisar que código, logs y artefactos no contengan secretos ni documentos privados.
 
 **Salida:** criterios de aceptación cumplidos o limitaciones concretas comunicadas, sin presentar pruebas simuladas como validación real del proveedor.
@@ -463,4 +466,4 @@ Se considerará completado el MVP cuando este recorrido funcione, los contratos 
 - Búsqueda híbrida, reranking o almacenamiento vectorial especializado si las mediciones lo justifican.
 - Varios usuarios, autenticación, despliegue remoto y una cola de trabajos independiente.
 
-Estas ampliaciones no se instalarán ni se desarrollarán por anticipado. El siguiente paso será revisar este plan y, una vez validado, comenzar por la preparación del entorno.
+Estas ampliaciones no se instalarán ni se desarrollarán por anticipado. El siguiente paso es revisar el chat en ejecución y completar la validación final y la entrega local.

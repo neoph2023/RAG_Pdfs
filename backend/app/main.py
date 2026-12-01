@@ -9,14 +9,17 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from app.api.analyses import router as analyses_router
+from app.api.chat import router as chat_router
 from app.api.folders import router as folders_router
 from app.api.health import router as health_router
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.schemas.errors import ErrorDetail, ErrorResponse
 from app.services.analyses import AnalysisManager
+from app.services.chat import ChatService
 from app.services.indexing import IndexService
 from app.storage.analyses import AnalysisRepository
+from app.storage.chat import ChatRepository
 
 
 def create_app(
@@ -24,6 +27,7 @@ def create_app(
     *,
     embedding_factory: Callable | None = None,
     tokenizer: Callable | None = None,
+    llm_factory: Callable | None = None,
 ) -> FastAPI:
     configured = settings if settings is not None else Settings()
 
@@ -38,6 +42,9 @@ def create_app(
         application.state.repository = repository
         application.state.analysis_manager = manager
         application.state.indexer = indexer
+        chat_repository = ChatRepository(repository)
+        application.state.chat_repository = chat_repository
+        application.state.chat = ChatService(configured, chat_repository, indexer, llm_factory)
         manager.start()
         try:
             yield
@@ -85,6 +92,7 @@ def create_app(
     application.include_router(health_router, prefix="/api/v1")
     application.include_router(folders_router, prefix="/api/v1")
     application.include_router(analyses_router, prefix="/api/v1")
+    application.include_router(chat_router, prefix="/api/v1")
     return application
 
 

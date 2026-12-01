@@ -19,7 +19,7 @@ def test_health_needs_no_api_key_and_exposes_no_secret(tmp_path):
         assert response.status_code == 200
         assert response.json()["openai_configured"] is False
         assert response.json()["analysis_available"] is True
-        assert response.json()["chat_available"] is False
+        assert response.json()["chat_available"] is True
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["x-request-id"]
 

@@ -53,10 +53,10 @@ def provider_error(error: Exception) -> AppError:
         return AppError(
             502,
             "openai_error",
-            "OpenAI no pudo procesar los embeddings. Revisa el modelo configurado.",
+            "OpenAI no pudo procesar la solicitud. Revisa el modelo configurado.",
         )
     return AppError(
-        500, "index_error", "No se pudo preparar el índice. Puedes volver a intentarlo."
+        500, "processing_error", "No se pudo completar la operación. Puedes volver a intentarlo."
     )
 
 
@@ -79,7 +79,7 @@ class IndexService:
             raise AppError(
                 503,
                 "openai_not_configured",
-                "Configura OPENAI_API_KEY en backend/.env para crear el índice.",
+                "Configura OPENAI_API_KEY en backend/.env para usar OpenAI.",
             )
 
     def _model(self):
