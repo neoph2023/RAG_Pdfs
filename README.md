@@ -4,7 +4,7 @@ Aplicación local con Next.js App Router, React, TypeScript y Tailwind en `front
 
 ## Estado actual
 
-**Segundo hito: recuento, revisión local de PDFs y persistencia del análisis activo.**
+**Tercer hito: índice vectorial y búsqueda de fragmentos implementados; validación con la cuenta real pendiente de resolver un error de cuota de OpenAI.**
 
 Implementado y comprobado:
 
@@ -19,13 +19,18 @@ Implementado y comprobado:
 - Revisión en segundo plano con `PDFReader` de LlamaIndex: texto y etiqueta por página, huella del archivo, muestras y avisos de documentos omitidos.
 - Persistencia SQLite de una única revisión activa, sus documentos y páginas. Sustituirla invalida el UUID anterior y elimina sus datos derivados; nunca modifica los originales.
 - Restauración al recargar o reiniciar; los trabajos interrumpidos se marcan como fallidos para poder reintentarlos.
+- Fragmentación por página con `SentenceSplitter`, embeddings por lotes y `VectorStoreIndex` persistido por UUID.
+- Publicación atómica del índice, manifiesto con configuración y huellas, validación de integridad y limpieza de índices sustituidos.
+- Búsqueda de fragmentos con archivo, página física, etiqueta de página y extracto. No genera todavía respuestas de chat.
 - Scripts de arranque, comprobaciones y pruebas iniciales.
 
-**Ya se pueden revisar PDFs y comprobar sus textos.** La indexación vectorial y el chat siguen pendientes del siguiente hito del [plan](Plan.md). El estado `prepared` significa texto extraído y guardado, todavía sin índice de búsqueda. No se ha realizado ninguna llamada a OpenAI.
+`prepared` significa texto extraído y guardado; `indexing`, fragmentación/embeddings/persistencia en curso; `ready`, índice completo y compatible. Se construye desde las páginas guardadas, sin volver a leer los originales. Las búsquedas reutilizan los embeddings de documentos y solo generan el embedding de la consulta.
+
+Se han comprobado indexación, búsqueda, persistencia y aislamiento con embeddings deterministas de prueba. La prueba real contra OpenAI ha confirmado que la clave es aceptada por `GET /v1/models` (HTTP 200), pero los embeddings devuelven HTTP 429, `credit_balance_exhausted`, tipo `insufficient_quota`. La validación real del índice permanece pendiente; no se presenta como superada. El chat corresponde al siguiente hito.
 
 La carpeta de ejemplo proporcionada por el usuario permitió verificar 6 PDFs en subcarpetas: 5 legibles, 62 páginas con texto y 1 PDF sin texto extraíble, señalado como candidato a OCR. Con la recursividad desactivada, el recuento de esa carpeta es 0.
 
-Las 32 pruebas actuales cubren archivos mixtos, recursividad, PDFs protegidos/dañados/vacíos, límites, persistencia, sustitución durante la lectura, rechazo de resultados obsoletos, borrado y conservación de originales. También se comprobaron contratos, tipado, lint, compilación y el flujo real en el navegador.
+Las 48 pruebas actuales cubren archivos mixtos, recursividad, PDFs protegidos/dañados/vacíos, límites, persistencia, sustitución durante lectura/indexación/búsqueda, rechazo de resultados obsoletos, integridad del índice, recuperación tras reinicio, errores del proveedor, reintentos transitorios y conservación de originales. Se comprobaron contratos, tipado, lint y compilación. Las pruebas automatizadas no llaman a OpenAI.
 
 ## Revisar documentos
 
@@ -39,6 +44,25 @@ Las 32 pruebas actuales cubren archivos mixtos, recursividad, PDFs protegidos/da
 Los límites iniciales son 100 PDFs, 50 MiB por PDF, 2000 páginas y 50000 entradas de carpetas. Se configuran en `backend/.env`. Superar el límite de documentos/páginas/recorrido produce un fallo visible; superar el tamaño individual omite ese archivo con aviso. Se procesa una revisión a la vez; las operaciones antiguas pueden terminar de leer un archivo, pero sus resultados no se guardan tras un cambio de conjunto.
 
 Endpoints añadidos: `GET /api/v1/folders/preview`, `GET /api/v1/analyses/current`, `POST /api/v1/analyses`, `GET /api/v1/analyses/{id}`, `GET /api/v1/analyses/{id}/documents` y `DELETE /api/v1/analyses/{id}`. Los documentos se paginan; la pantalla muestra hasta los primeros 100 y lo indica si hay más.
+
+## Crear el índice y buscar
+
+1. Con la revisión terminada, pulsar **Crear índice con OpenAI**. El texto extraído se enviará al proveedor para generar embeddings.
+2. Esperar el estado **Índice preparado**. La app muestra los fragmentos procesados y guarda el índice bajo `data/indexes/<analysis_id>/`.
+3. Usar **Buscar en los documentos** para recuperar fragmentos con archivo y página. La consulta se envía a OpenAI para generar su embedding; el resultado se recupera localmente.
+4. Cambiar de carpeta mediante una nueva revisión invalida el índice anterior. Los resultados pendientes del conjunto anterior se descartan.
+
+Endpoints: `POST /api/v1/analyses/{id}/index` (202) y `POST /api/v1/analyses/{id}/search` (`query`, `top_k` opcional). Volver a solicitar un índice ya listo reutiliza el existente sin generar nuevos embeddings. Una petición de indexación concurrente recibe 409.
+
+Configuración inicial: 800 tokens por fragmento, 120 de solapamiento, lotes de 16, máximo 10000 fragmentos, modelo `text-embedding-3-small` y 1536 dimensiones. Se puede ajustar mediante las variables de `backend/.env.example`. Cambiar modelo, dimensiones, parámetros de fragmentación o versión de LlamaIndex invalida la compatibilidad y requiere recrear el índice. El tokenizador se guarda en `data/cache/tokenizers/`; no se descargan pesos de un LLM local.
+
+Los fallos de indexación conservan el texto leído y permiten reintentar. Los errores transitorios se reintentan como máximo dos veces, con espera progresiva; las credenciales incorrectas y el saldo agotado no se reintentan automáticamente. Una interrupción vuelve a `prepared`, sin servir un índice parcial.
+
+### Diagnóstico de OpenAI
+
+La clave se lee únicamente de `backend/.env` o del entorno del backend. `backend/.env.example` debe contener `OPENAI_API_KEY=` vacío, ya que es un ejemplo versionable. Al cambiar la configuración se debe reiniciar el backend.
+
+Para el error observado `credit_balance_exhausted`, comparar la organización y el proyecto de la clave con los que se consultan en la plataforma. La lista de modelos accesible con HTTP 200 confirma aceptación de la clave, pero no valida que una solicitud de embeddings pueda ejecutarse. Consultar la [guía oficial de cuotas y créditos](https://help.openai.com/en/articles/6614457-troubleshooting-api-usage-and-spend-limits) y la [referencia de códigos de error](https://developers.openai.com/api/docs/guides/error-codes).
 
 ## Herramientas verificadas
 
@@ -86,7 +110,7 @@ El comando raíz arranca ambos procesos y `Ctrl+C` detiene los dos. También se 
 
 ## Configuración
 
-No se necesita ninguna clave para arrancar esta primera vista o ejecutar las pruebas.
+No se necesita ninguna clave para revisar PDFs localmente o ejecutar las pruebas automatizadas. La indexación y las consultas de búsqueda reales requieren acceso a la API de OpenAI.
 
 Cuando se vaya a habilitar RAG, copiar `backend/.env.example` a `backend/.env` y configurar `OPENAI_API_KEY` **solo en el backend**. `frontend/.env.local.example` contiene únicamente la URL interna de FastAPI y una opción de telemetría; la configuración predeterminada funciona sin copiarlo.
 

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -23,6 +23,18 @@ class Settings(BaseSettings):
     max_pdf_bytes: int = Field(default=50 * 1024 * 1024, ge=1)
     max_pages: int = Field(default=2000, ge=1)
     max_scan_entries: int = Field(default=50000, ge=1)
+    chunk_size: int = Field(default=800, ge=64, le=4000)
+    chunk_overlap: int = Field(default=120, ge=0)
+    max_chunks: int = Field(default=10000, ge=1, le=50000)
+    embedding_dimensions: int = Field(default=1536, ge=8, le=3072)
+    embedding_batch_size: int = Field(default=16, ge=1, le=128)
+    openai_timeout: float = Field(default=30, ge=1, le=120)
+
+    @model_validator(mode="after")
+    def validate_chunking(self):
+        if self.chunk_overlap >= self.chunk_size:
+            raise ValueError("CHUNK_OVERLAP debe ser menor que CHUNK_SIZE")
+        return self
 
     @field_validator("data_dir", mode="before")
     @classmethod

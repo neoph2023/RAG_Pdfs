@@ -4,7 +4,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-AnalysisStatus = Literal["queued", "extracting", "prepared", "failed", "cancelled"]
+AnalysisStatus = Literal[
+    "queued", "extracting", "prepared", "indexing", "ready", "failed", "cancelled"
+]
 
 
 class CreateAnalysisRequest(BaseModel):
@@ -18,7 +20,7 @@ class AnalysisResponse(BaseModel):
     directory_path: str
     recursive: bool
     status: AnalysisStatus
-    phase: Literal["discovery", "extraction", "completed"]
+    phase: Literal["discovery", "extraction", "chunking", "embeddings", "persistence", "completed"]
     created_at: datetime
     updated_at: datetime
     pdf_count: int | None
@@ -28,6 +30,9 @@ class AnalysisResponse(BaseModel):
     text_page_count: int
     warnings: list[str]
     error: str | None
+    chunk_count: int = 0
+    embedded_count: int = 0
+    embedding_model: str | None = None
 
 
 class CurrentAnalysisResponse(BaseModel):

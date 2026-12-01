@@ -6,6 +6,7 @@ export type FolderPreview = components["schemas"]["FolderPreview"];
 export type Analysis = components["schemas"]["AnalysisResponse"];
 export type DocumentList = components["schemas"]["DocumentListResponse"];
 export type ReviewDocument = components["schemas"]["DocumentResponse"];
+export type SearchResult = components["schemas"]["SearchResponse"];
 type ErrorEnvelope = components["schemas"]["ErrorResponse"];
 type CurrentAnalysis = components["schemas"]["CurrentAnalysisResponse"];
 
@@ -56,4 +57,15 @@ export function createAnalysis(directory: string, recursive: boolean, signal?: A
 
 export function deleteAnalysis(id: string, signal?: AbortSignal): Promise<CurrentAnalysis> {
   return request<CurrentAnalysis>(`/analyses/${id}`, { method: "DELETE", signal });
+}
+
+export function createIndex(id: string, signal?: AbortSignal): Promise<Analysis> {
+  return request<Analysis>(`/analyses/${id}/index`, { method: "POST", signal });
+}
+
+export function searchDocuments(id: string, query: string, signal?: AbortSignal): Promise<SearchResult> {
+  return request<SearchResult>(`/analyses/${id}/search`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, top_k: 5 }), signal,
+  });
 }

@@ -9,6 +9,7 @@ from app.core.errors import AppError
 from app.schemas.analyses import AnalysisResponse, CreateAnalysisRequest
 from app.services.discovery import Superseded, discover_pdfs
 from app.services.filesystem import FolderService
+from app.services.indexing import IndexService
 from app.services.pdf_extraction import extract_pdf
 from app.storage.analyses import AnalysisRepository
 
@@ -18,9 +19,10 @@ logger = logging.getLogger(__name__)
 class AnalysisManager:
     """One worker, at most one pending analysis, and stale-result rejection in SQLite."""
 
-    def __init__(self, settings: Settings, repository: AnalysisRepository):
+    def __init__(self, settings: Settings, repository: AnalysisRepository, indexer: IndexService):
         self.settings = settings
         self.repository = repository
+        self.indexer = indexer
         self.wake = asyncio.Event()
         self.stopping = False
         self.task: asyncio.Task | None = None
@@ -56,12 +58,23 @@ class AnalysisManager:
             error=None,
         )
         await asyncio.to_thread(self.repository.replace, analysis)
+        await asyncio.to_thread(self.indexer.storage.cleanup, analysis.id)
         self.wake.set()
         return analysis
 
     async def delete(self, analysis_id: UUID) -> None:
         await asyncio.to_thread(self.repository.delete, analysis_id)
+        current = await asyncio.to_thread(self.repository.current)
+        await asyncio.to_thread(self.indexer.storage.cleanup, current.id if current else None)
         self.wake.set()
+
+    async def create_index(self, analysis_id: UUID) -> AnalysisResponse:
+        self.repository.get(analysis_id)
+        self.indexer.require_key()
+        analysis = await asyncio.to_thread(self.repository.begin_index, analysis_id)
+        if analysis.status == "indexing":
+            self.wake.set()
+        return analysis
 
     async def _run(self) -> None:
         while not self.stopping:
@@ -70,13 +83,47 @@ class AnalysisManager:
             if self.stopping:
                 break
             current = await asyncio.to_thread(self.repository.current)
-            if not current or current.status != "queued":
+            if not current or current.status not in ("queued", "indexing"):
                 continue
-            await self._process(current)
+            if current.status == "indexing":
+                await self._index(current.id)
+            else:
+                await self._process(current)
             # A replacement may arrive while the old file is being parsed in a thread.
             current = await asyncio.to_thread(self.repository.current)
-            if current and current.status == "queued":
+            if current and current.status in ("queued", "indexing"):
                 self.wake.set()
+
+    async def _index(self, analysis_id: UUID) -> None:
+        try:
+            await asyncio.to_thread(self.indexer.build, analysis_id, lambda: self.stopping)
+        except Superseded:
+            if self.stopping:
+                await asyncio.to_thread(
+                    self.repository.update,
+                    analysis_id,
+                    status="prepared",
+                    phase="completed",
+                    error="La indexación se interrumpió. Puedes volver a crear el índice.",
+                )
+        except AppError as exc:
+            logger.warning("Indexing failed for %s (%s)", analysis_id, exc.code)
+            await asyncio.to_thread(
+                self.repository.update,
+                analysis_id,
+                status="prepared",
+                phase="completed",
+                error=exc.message,
+            )
+        except Exception:
+            logger.exception("Index storage operation failed for %s", analysis_id)
+            await asyncio.to_thread(
+                self.repository.update,
+                analysis_id,
+                status="prepared",
+                phase="completed",
+                error="No se pudo guardar el índice. Vuelve a intentarlo.",
+            )
 
     async def _process(self, analysis: AnalysisResponse) -> None:
         analysis_id = analysis.id

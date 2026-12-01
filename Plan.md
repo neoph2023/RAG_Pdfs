@@ -1,7 +1,7 @@
 # Plan de ejecución — RAG sobre PDFs
 
 Fecha: 30 de noviembre de 2026.  
-Estado: segundo hito implementado; recuento y lectura local de PDFs en revisión.  
+Estado: tercer hito implementado; validación real de embeddings pendiente por error de cuota de OpenAI.  
 Proyecto: `/Users/antoniopenagarcia/Proyectos/Ejercicios_Coding_Asistant/RAG_Pdfs`.
 
 Este documento se redactó inicialmente sin modificar la aplicación. El usuario ha autorizado posteriormente su implementación por pasos, con comprobaciones antes de avanzar y revisión de la aplicación en ejecución.
@@ -14,8 +14,11 @@ Este documento se redactó inicialmente sin modificar la aplicación. El usuario
 - Comprobaciones: pruebas del backend, contratos, tipos, lint, compilación e importación de las integraciones LlamaIndex. La selección de carpeta se comprueba además en el navegador.
 - Segundo hito: persistencia SQLite, revisión en segundo plano, extracción por página con LlamaIndex, muestras de texto, avisos y restauración tras recarga o reinicio.
 - Corrección del contador: recuento previo coherente con la opción de subcarpetas. La carpeta `Ejemplos_PDFS` contiene 0 PDFs directos y 6 al incluir sus dos subcarpetas.
-- Verificación actual: 32 pruebas del backend; contratos, tipos, lint y compilación. En la carpeta real se han encontrado 5 PDFs legibles con 62 páginas de texto y 1 PDF sin texto extraíble. La revisión se conserva al recargar.
-- Pendiente: fragmentación, embeddings, índice vectorial, conversación y prueba real con OpenAI. El estado actual `prepared` solo indica que el texto ya está extraído; no se presenta como un índice listo para preguntas.
+- Verificación del segundo hito: 32 pruebas del backend; contratos, tipos, lint y compilación. En la carpeta real se han encontrado 5 PDFs legibles con 62 páginas de texto y 1 PDF sin texto extraíble. La revisión se conserva al recargar.
+- Tercer hito: fragmentación por página, embeddings explícitos por lotes, índice vectorial persistido por análisis, publicación atómica, manifiesto e integridad, y búsqueda de fuentes con archivo/página.
+- Comprobación actual: 48 pruebas del backend, tipos, contratos, lint y compilación. Las pruebas de indexación usan embeddings deterministas; no se confunden con validación del proveedor real.
+- Diagnóstico real: la clave de `backend/.env` es aceptada por OpenAI al listar modelos (HTTP 200), pero la prueba de embeddings devuelve `credit_balance_exhausted` / `insufficient_quota`. Queda pendiente resolver la cuota del proyecto/organización y completar la prueba real del índice.
+- Pendiente: chat con generación, memoria y citas. `prepared` significa texto extraído; `ready` se reserva para un índice completo y compatible.
 
 ## 1. Objetivo y situación inicial
 
@@ -241,6 +244,8 @@ Prefijo propuesto: `/api/v1`.
 | `GET /analyses/{analysis_id}` | Estado, fase, contadores y avisos del análisis activo |
 | `GET /analyses/{analysis_id}/documents` | PDFs detectados y resultado de extracción; lista paginada |
 | `GET /analyses/{analysis_id}/messages` | Historial del análisis activo; paginado y en orden estable |
+| `POST /analyses/{analysis_id}/index` | Crea el índice desde las páginas almacenadas; 202, con progreso de fragmentación y embeddings |
+| `POST /analyses/{analysis_id}/search` | Recupera fragmentos con fuente y página, sin generar una respuesta de chat |
 | `POST /analyses/{analysis_id}/messages` | Pregunta y respuesta con fuentes; `200` al completar |
 | `DELETE /analyses/{analysis_id}` | Invalida y vacía el análisis activo; `202` mientras finaliza la limpieza |
 
@@ -248,7 +253,7 @@ Contratos principales previstos:
 
 - `CreateAnalysisRequest`: `directory_path: str`, `recursive: bool = true`.
 - `AnalysisResponse`: UUID, estado, fase, ruta normalizada visible al usuario, fechas UTC, contadores de PDFs/páginas/fragmentos, avisos y error opcional. Los contadores admitirán totales aún desconocidos durante el descubrimiento.
-- `AnalysisStatus` actual: `queued`, `extracting`, `prepared`, `failed`, `cancelled`. `prepared` significa extracción local terminada. Al implementar el índice se añadirán `indexing` y `ready`, con fases de embeddings y persistencia. Los análisis sustituidos quedan invalidados internamente.
+- `AnalysisStatus` actual: `queued`, `extracting`, `prepared`, `indexing`, `ready`, `failed`, `cancelled`. `prepared` significa extracción local terminada; `ready` indica un índice completo y compatible. La indexación distingue fragmentación, embeddings y persistencia. Los análisis sustituidos quedan invalidados internamente.
 - `ChatRequest`: `message: str` y `client_message_id: UUID`. Validar texto no vacío y longitud; utilizar el identificador para evitar duplicar mensajes ante reintentos.
 - `ChatResponse`: `analysis_id`, identificadores de mensajes, texto de respuesta y `sources: list[Source]`.
 - `Source`: identificador, `document_id`, nombre, ruta relativa, número físico de página, etiqueta opcional, extracto y similitud opcional. No devolver rutas absolutas como enlaces web.
@@ -372,10 +377,11 @@ Las fases son secuenciales. Comenzarán después de que el usuario revise este d
 ### Fase 3 — Ingesta e índice LlamaIndex
 
 - [x] Implementar extracción por página, metadatos y avisos por archivo.
-- [ ] Añadir splitter, embeddings, construcción y persistencia del índice aislado.
+- [x] Añadir splitter, embeddings, construcción y persistencia del índice aislado.
 - [x] Integrar el gestor de trabajos, contadores y cancelación cooperativa de la lectura local.
-- [ ] Publicar atómicamente el índice completo cuando se implemente la indexación.
-- [ ] Recuperar índices completos tras reinicio y tratar trabajos interrumpidos.
+- [x] Publicar atómicamente el índice completo cuando se implemente la indexación.
+- [x] Recuperar índices completos tras reinicio y tratar trabajos interrumpidos.
+- [ ] Completar la prueba real de indexación y búsqueda con OpenAI cuando se resuelva el error de cuota.
 
 **Salida:** una carpeta mixta produce un índice exclusivamente de PDFs válidos, con progreso visible y errores explicables.
 

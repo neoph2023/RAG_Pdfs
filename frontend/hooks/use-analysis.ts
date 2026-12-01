@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  ApiError, createAnalysis, deleteAnalysis, getCurrentAnalysis, getDocuments,
+  ApiError, createAnalysis, createIndex, deleteAnalysis, getCurrentAnalysis, getDocuments,
   type Analysis, type DocumentList,
 } from "@/lib/api/client";
 
@@ -10,7 +10,7 @@ export function useAnalysis() {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [documents, setDocuments] = useState<DocumentList | null>(null);
   const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState<"starting" | "deleting" | null>(null);
+  const [pending, setPending] = useState<"starting" | "deleting" | "indexing" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);
@@ -41,7 +41,7 @@ export function useAnalysis() {
         setAnalysis(state.analysis);
         setDocuments(docs);
         setLoading(false);
-        if (state.analysis && ["queued", "extracting"].includes(state.analysis.status)) {
+        if (state.analysis && ["queued", "extracting", "indexing"].includes(state.analysis.status)) {
           timer = setTimeout(() => void synchronize(), 700);
         }
       } catch (failure: unknown) {
@@ -100,7 +100,13 @@ export function useAnalysis() {
     });
   }
 
+  async function index() {
+    if (!analysis || mutating.current) return false;
+    setPending("indexing");
+    return mutate((signal) => createIndex(analysis.id, signal), (value) => setAnalysis(value));
+  }
+
   function refresh() { setError(null); setRevision((value) => value + 1); }
 
-  return { analysis, documents, loading, pending, error, start, remove, refresh };
+  return { analysis, documents, loading, pending, error, start, remove, index, refresh };
 }

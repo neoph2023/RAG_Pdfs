@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
@@ -15,10 +15,16 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.schemas.errors import ErrorDetail, ErrorResponse
 from app.services.analyses import AnalysisManager
+from app.services.indexing import IndexService
 from app.storage.analyses import AnalysisRepository
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    embedding_factory: Callable | None = None,
+    tokenizer: Callable | None = None,
+) -> FastAPI:
     configured = settings if settings is not None else Settings()
 
     @asynccontextmanager
@@ -26,9 +32,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         configured.prepare_directories()
         repository = AnalysisRepository(configured.data_dir / "app.sqlite3")
         await asyncio.to_thread(repository.initialize)
-        manager = AnalysisManager(configured, repository)
+        indexer = IndexService(configured, repository, embedding_factory, tokenizer)
+        await asyncio.to_thread(indexer.recover)
+        manager = AnalysisManager(configured, repository, indexer)
         application.state.repository = repository
         application.state.analysis_manager = manager
+        application.state.indexer = indexer
         manager.start()
         try:
             yield

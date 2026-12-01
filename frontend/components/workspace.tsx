@@ -9,6 +9,7 @@ import {
 import { getHealth, type Health } from "@/lib/api/client";
 import { FolderBrowser } from "@/components/folder-browser";
 import { DocumentReview } from "@/components/document-review";
+import { SemanticSearch } from "@/components/semantic-search";
 import { useAnalysis } from "@/hooks/use-analysis";
 import { useFolderPreview } from "@/hooks/use-folder-preview";
 
@@ -107,9 +108,10 @@ export function Workspace() {
           <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col">
             <div className="flex items-start justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight sm:text-[1.8rem]">Conversa con tus documentos</h1><p className="mt-2 text-sm leading-relaxed text-slate-500">Encuentra respuestas. Conecta ideas. Ve directo a la fuente.</p></div><div className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-500 sm:flex"><Layers3 size={14} />{review.analysis ? "Revisión guardada" : "Sin análisis activo"}</div></div>
 
-            <div id="preview-note" className="mt-6 flex items-start gap-2.5 rounded-xl border border-[#e7e3f3] bg-[#f3f0fb] px-4 py-3 text-sm leading-relaxed text-[#70618e]"><Info size={17} className="mt-0.5 shrink-0" /><p>Ya puedes revisar tus PDFs y comprobar el texto extraído. Esta etapa funciona en tu Mac y no envía datos a OpenAI. El chat se activará en el siguiente paso.</p></div>
+            <div id="preview-note" className="mt-6 flex items-start gap-2.5 rounded-xl border border-[#e7e3f3] bg-[#f3f0fb] px-4 py-3 text-sm leading-relaxed text-[#70618e]"><Info size={17} className="mt-0.5 shrink-0" /><p>La revisión de PDFs es local. Al crear el índice se envía el texto a OpenAI; al buscar, se envía la consulta. Ya puedes comprobar los fragmentos y sus fuentes. El chat se activará en el siguiente paso.</p></div>
             {review.error && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><p>{review.error}</p><button onClick={review.refresh} className="flex items-center gap-2 font-semibold"><RefreshCw size={14} />Actualizar estado</button></div>}
-            {review.analysis && <DocumentReview analysis={review.analysis} documents={review.documents} disabled={blocked} onRemove={() => void removeReview()} />}
+            {review.analysis && <DocumentReview analysis={review.analysis} documents={review.documents} disabled={blocked} onRemove={() => void removeReview()} onIndex={() => void review.index()} openaiConfigured={health?.openai_configured ?? false} />}
+            {review.analysis?.status === "ready" && <SemanticSearch key={review.analysis.id} analysisId={review.analysis.id} onInvalidated={review.refresh} />}
 
             {connection === "disconnected" && <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"><p>No hemos podido conectar con el servicio local.</p><button onClick={() => { setConnection("checking"); setRetry((value) => value + 1); }} className="flex items-center gap-2 font-semibold"><RefreshCw size={14} />Reintentar conexión</button></div>}
 

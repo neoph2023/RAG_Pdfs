@@ -1,5 +1,5 @@
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -56,6 +56,13 @@ class AnalysisRepository:
                 current.id,
                 status="failed",
                 error="La revisión se interrumpió al cerrar la app. Vuelve a revisar la carpeta.",
+            )
+        elif current and current.status == "indexing":
+            self.update(
+                current.id,
+                status="prepared",
+                phase="completed",
+                error="La indexación se interrumpió. Puedes volver a crear el índice.",
             )
 
     def current(self) -> AnalysisResponse | None:
@@ -121,6 +128,63 @@ class AnalysisRepository:
             except AppError:
                 return False
             self._update(db, current, changes)
+            return True
+
+    def begin_index(self, analysis_id: UUID) -> AnalysisResponse:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = self._require(db, analysis_id)
+            if current.status == "ready":
+                return current
+            if current.status != "prepared":
+                raise AppError(409, "analysis_not_prepared", "Espera a que termine la revisión.")
+            self._update(
+                db,
+                current,
+                {
+                    "status": "indexing",
+                    "phase": "chunking",
+                    "error": None,
+                    "chunk_count": 0,
+                    "embedded_count": 0,
+                    "embedding_model": None,
+                },
+            )
+            return self._require(db, analysis_id)
+
+    def demote_index(self, analysis_id: UUID, error: str) -> None:
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                current = self._require(db, analysis_id)
+            except AppError:
+                return
+            if current.status == "ready":
+                self._update(
+                    db, current, {"status": "prepared", "phase": "completed", "error": error}
+                )
+
+    def publish_index(self, analysis_id: UUID, publish: Callable[[], None], model: str) -> bool:
+        # Filesystem publication and ready status are guarded against a concurrent replacement.
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                current = self._require(db, analysis_id)
+            except AppError:
+                return False
+            if current.status != "indexing":
+                return False
+            publish()
+            self._update(
+                db,
+                current,
+                {
+                    "status": "ready",
+                    "phase": "completed",
+                    "error": None,
+                    "embedding_model": model,
+                },
+            )
             return True
 
     def discover(

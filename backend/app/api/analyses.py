@@ -9,6 +9,7 @@ from app.schemas.analyses import (
     DocumentListResponse,
 )
 from app.schemas.errors import ErrorResponse
+from app.schemas.search import SearchRequest, SearchResponse
 
 router = APIRouter(
     tags=["Análisis"],
@@ -16,6 +17,11 @@ router = APIRouter(
         403: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         410: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+        504: {"model": ErrorResponse},
     },
 )
 
@@ -62,3 +68,24 @@ def get_documents(
 async def delete_analysis(request: Request, analysis_id: UUID) -> CurrentAnalysisResponse:
     await request.app.state.analysis_manager.delete(analysis_id)
     return CurrentAnalysisResponse(analysis=None)
+
+
+@router.post(
+    "/analyses/{analysis_id}/index",
+    response_model=AnalysisResponse,
+    status_code=202,
+    operation_id="create_index",
+)
+async def create_index(request: Request, analysis_id: UUID) -> AnalysisResponse:
+    """Build a vector index from stored pages; sends extracted text to OpenAI for embeddings."""
+    return await request.app.state.analysis_manager.create_index(analysis_id)
+
+
+@router.post(
+    "/analyses/{analysis_id}/search",
+    response_model=SearchResponse,
+    operation_id="search_analysis",
+)
+def search_analysis(request: Request, analysis_id: UUID, body: SearchRequest) -> SearchResponse:
+    """Retrieve source fragments with file and page metadata. Does not generate an LLM answer."""
+    return request.app.state.indexer.search(analysis_id, body)
